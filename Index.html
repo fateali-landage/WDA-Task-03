@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Interactive Task Manager</title>
+  <style>
+    :root{
+      --bg:#f6f7fb; --card:#ffffff; --muted:#6b7280; --accent:#2563eb; --success:#16a34a; --danger:#ef4444; --glass: rgba(255,255,255,0.6);
+    }
+    [data-theme="dark"]{
+      --bg:#0b1220; --card:#071029; --muted:#9ca3af; --accent:#60a5fa; --success:#34d399; --danger:#fb7185; --glass: rgba(255,255,255,0.04);
+      color: #e6eef8;
+    }
+    *{box-sizing:border-box}
+    body{font-family:Inter,ui-sans-serif,system-ui,Segoe UI,Roboto,"Helvetica Neue",Arial; margin:0; background:var(--bg); color: #0f172a; min-height:100vh; display:flex; align-items:center; justify-content:center; padding:32px}
+    .app{
+      width:100%; max-width:880px; background:linear-gradient(180deg,var(--card),var(--glass)); border-radius:12px; padding:24px; box-shadow:0 8px 30px rgba(2,6,23,0.2);
+    }
+    header{display:flex; align-items:center; justify-content:space-between; gap:12px}
+    h1{margin:0;font-size:20px}
+    .meta{font-size:13px;color:var(--muted)}
+    .controls{display:flex; gap:8px; align-items:center}
+    .btn{border:0;padding:8px 12px;border-radius:8px;background:var(--accent);color:white; cursor:pointer}
+    .btn.ghost{background:transparent;color:var(--accent);border:1px solid rgba(0,0,0,0.06)}
+    form{display:flex; gap:8px; margin-top:16px}
+    input[type="text"]{flex:1;padding:12px;border-radius:10px;border:1px solid #e6eef8;background:transparent}
+    input[type="text"]:focus{outline:2px solid rgba(37,99,235,0.12)}
+    .list{margin-top:18px}
+    .task{display:flex; align-items:center; gap:12px;padding:10px;border-radius:10px;margin-bottom:8px;background:var(--card);box-shadow:0 1px 0 rgba(15,23,42,0.04)}
+    .task .text{flex:1}
+    .task.completed .text{text-decoration:line-through;color:var(--muted)}
+    .task button{border:0;background:transparent;cursor:pointer}
+    .small{font-size:13px;color:var(--muted)}
+    .filters{display:flex; gap:8px; margin-top:12px}
+    .chip{padding:6px 10px;border-radius:999px;border:1px solid rgba(0,0,0,0.06);cursor:pointer}
+    .chip.active{background:var(--accent);color:white}
+    .count{margin-left:6px;color:var(--muted)}
+    footer{margin-top:16px; display:flex; justify-content:space-between; align-items:center}
+    .danger{color:var(--danger); cursor:pointer}
+    @media (max-width:560px){
+      body{padding:12px}
+      .app{padding:16px}
+      form{flex-direction:column}
+      .controls{flex-direction:row}
+    }
+  </style>
+</head>
+<body>
+  <main class="app" id="app" role="application" aria-labelledby="appTitle">
+    <header>
+      <div>
+        <h1 id="appTitle">Interactive Task Manager</h1>
+        <div class="meta">Add tasks, delete them, mark complete — persists in your browser.</div>
+      </div>
+      <div class="controls">
+        <button class="btn ghost" id="importBtn" title="Import sample tasks">Import</button>
+        <button class="btn" id="themeToggle" aria-pressed="false" title="Toggle dark mode">Dark</button>
+      </div>
+    </header>
+
+    <form id="taskForm" aria-label="Add new task">
+      <input id="taskInput" type="text" placeholder="Write a task (e.g. Study JavaScript)" aria-label="Task description" required maxlength="120" />
+      <button class="btn" type="submit">Add</button>
+    </form>
+
+    <div class="filters" role="tablist" aria-label="Task filters">
+      <button class="chip active" data-filter="all" role="tab" aria-selected="true">All</button>
+      <button class="chip" data-filter="active" role="tab" aria-selected="false">Active</button>
+      <button class="chip" data-filter="completed" role="tab" aria-selected="false">Completed</button>
+      <div style="flex:1"></div>
+      <div class="small">Show: <span id="count" class="count">0</span></div>
+    </div>
+
+    <section class="list" id="taskList" aria-live="polite"></section>
+
+    <footer>
+      <div class="small">Tip: press Enter to add. Click task checkbox to toggle complete.</div>
+      <div>
+        <button class="chip" id="clearCompleted">Clear Completed</button>
+        <button class="chip" id="clearAll">Clear All</button>
+      </div>
+    </footer>
+  </main>
+
+  <script>
+    // Simple task manager with persistence
+    const STORAGE_KEY = 'task-manager-v1'
+    const app = document.getElementById('app')
+    const form = document.getElementById('taskForm')
+    const input = document.getElementById('taskInput')
+    const listEl = document.getElementById('taskList')
+    const countEl = document.getElementById('count')
+    const filters = document.querySelectorAll('.chip[data-filter]')
+    const clearCompletedBtn = document.getElementById('clearCompleted')
+    const clearAllBtn = document.getElementById('clearAll')
+    const importBtn = document.getElementById('importBtn')
+    const themeToggle = document.getElementById('themeToggle')
+
+    let tasks = []
+    let filter = 'all'
+
+    // ---------- helpers ----------
+    function save(){
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(tasks))
+    }
+    function load(){
+      const raw = localStorage.getItem(STORAGE_KEY)
+      if(raw){
+        try{ tasks = JSON.parse(raw) } catch(e){ tasks = [] }
+      }
+    }
+    function uid(){ return Date.now().toString(36) + Math.random().toString(36).slice(2,8) }
+
+    // ---------- render ----------
+    function render(){
+      listEl.innerHTML = ''
+      const visible = tasks.filter(t => {
+        if(filter === 'active') return !t.done
+        if(filter === 'completed') return t.done
+        return true
+      })
+      if(visible.length === 0){
+        listEl.innerHTML = '<div class="small" style="padding:16px">No tasks to show.</div>'
+      }
+
+      visible.forEach(task => {
+        const item = document.createElement('div')
+        item.className = 'task' + (task.done ? ' completed' : '')
+        item.dataset.id = task.id
+
+        const checkbox = document.createElement('input')
+        checkbox.type = 'checkbox'
+        checkbox.checked = task.done
+        checkbox.setAttribute('aria-label', 'Mark task complete')
+
+        checkbox.addEventListener('change', () => toggleDone(task.id))
+
+        const text = document.createElement('div')
+        text.className = 'text'
+        text.textContent = task.text
+        text.title = task.text
+
+        const time = document.createElement('div')
+        time.className = 'small'
+        time.style.marginRight = '12px'
+        time.textContent = timeAgo(task.createdAt)
+
+        const delBtn = document.createElement('button')
+        delBtn.title = 'Delete task'
+        delBtn.innerHTML = '🗑️'
+        delBtn.addEventListener('click', () => deleteTask(task.id))
+
+        // Edit on double click
+        text.addEventListener('dblclick', () => startEdit(task.id, text))
+
+        item.appendChild(checkbox)
+        item.appendChild(text)
+        item.appendChild(time)
+        item.appendChild(delBtn)
+
+        listEl.appendChild(item)
+      })
+
+      countEl.textContent = tasks.filter(t => !t.done).length
+      // update filter UI
+      filters.forEach(f => {
+        const isActive = f.dataset.filter === filter
+        f.classList.toggle('active', isActive)
+        f.setAttribute('aria-selected', isActive)
+      })
+
+      save()
+    }
+
+    // ---------- actions ----------
+    function addTask(text){
+      const trimmed = text.trim()
+      if(!trimmed) return null
+      const newTask = { id: uid(), text: trimmed, done:false, createdAt: Date.now() }
+      tasks.unshift(newTask)
+      render()
+      return newTask
+    }
+    function deleteTask(id){
+      tasks = tasks.filter(t => t.id !== id)
+      render()
+    }
+    function toggleDone(id){
+      const t = tasks.find(x => x.id === id)
+      if(!t) return
+      t.done = !t.done
+      render()
+    }
+    function clearCompleted(){
+      tasks = tasks.filter(t => !t.done)
+      render()
+    }
+    function clearAll(){
+      if(!confirm('Clear ALL tasks? This cannot be undone.')) return
+      tasks = []
+      render()
+    }
+    function startEdit(id, textNode){
+      const task = tasks.find(t => t.id === id)
+      if(!task) return
+      const input = document.createElement('input')
+      input.type = 'text'
+      input.value = task.text
+      input.maxLength = 120
+      input.style.width = '100%'
+      input.addEventListener('keydown', e=>{
+        if(e.key === 'Enter') finishEdit(true)
+        if(e.key === 'Escape') finishEdit(false)
+      })
+      input.addEventListener('blur', ()=> finishEdit(true))
+
+      function finishEdit(saveChanges){
+        if(saveChanges){
+          const v = input.value.trim()
+          if(v) task.text = v
+        }
+        render()
+      }
+
+      textNode.replaceWith(input)
+      input.focus()
+      input.select()
+    }
+
+    function timeAgo(ms){
+      const s = Math.floor((Date.now() - ms)/1000)
+      if(s < 60) return s + 's'
+      const m = Math.floor(s/60)
+      if(m < 60) return m + 'm'
+      const h = Math.floor(m/60)
+      if(h < 24) return h + 'h'
+      const d = Math.floor(h/24)
+      return d + 'd'
+    }
+
+    // ---------- events ----------
+    form.addEventListener('submit', e=>{
+      e.preventDefault()
+      const created = addTask(input.value)
+      if(created) input.value = ''
+      input.focus()
+    })
+
+    filters.forEach(f => f.addEventListener('click', ()=>{
+      filter = f.dataset.filter
+      render()
+    }))
+
+    clearCompletedBtn.addEventListener('click', clearCompleted)
+    clearAllBtn.addEventListener('click', clearAll)
+
+    importBtn.addEventListener('click', ()=>{
+      const sample = [
+        'Study JavaScript: variables & functions',
+        'Build a calculator app',
+        'Add form validation to contact form',
+        'Create dark/light mode toggle'
+      ]
+      sample.forEach(s => addTask(s))
+    })
+
+    themeToggle.addEventListener('click', ()=>{
+      const cur = document.documentElement.getAttribute('data-theme')
+      if(cur === 'dark'){
+        document.documentElement.removeAttribute('data-theme')
+        themeToggle.textContent = 'Dark'
+        themeToggle.setAttribute('aria-pressed','false')
+      } else {
+        document.documentElement.setAttribute('data-theme','dark')
+        themeToggle.textContent = 'Light'
+        themeToggle.setAttribute('aria-pressed','true')
+      }
+    })
+
+    // keyboard: focus input on '/'
+    window.addEventListener('keydown', e=>{
+      if(e.key === '/' && document.activeElement.tagName !== 'INPUT' && document.activeElement.tagName !== 'TEXTAREA'){
+        e.preventDefault(); input.focus()
+      }
+    })
+
+    // ---------- init ----------
+    load()
+    render()
+  </script>
+</body>
+</html>
